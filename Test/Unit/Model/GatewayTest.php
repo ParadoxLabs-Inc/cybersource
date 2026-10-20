@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ParadoxLabs\CyberSource\Test\Unit\Model;
 
+use Exception;
 use Magento\Framework\DataObject;
 use Magento\Framework\Exception\RuntimeException;
 use Magento\Framework\HTTP\ClientInterfaceFactory;
@@ -33,15 +34,17 @@ class GatewayTest extends TestCase
     private UnifiedCheckoutResponse|MockObject $ucResponse;
     private FollowOn|MockObject $followOn;
     private ResponseFactory|MockObject $responseFactory;
+    private Rest|MockObject $rest;
 
     protected function setUp(): void
     {
         $this->ucResponse = $this->createMock(UnifiedCheckoutResponse::class);
         $this->followOn   = $this->createMock(FollowOn::class);
+        $this->rest       = $this->createMock(Rest::class);
 
         $context = new Context(
             $this->createMock(Config::class),
-            $this->createMock(Rest::class),
+            $this->rest,
             $this->ucResponse,
             $this->followOn,
         );
@@ -294,5 +297,53 @@ class GatewayTest extends TestCase
         $response = $this->gateway->deleteCard();
 
         $this->assertTrue((bool)$response->getData('is_approved'));
+    }
+
+    public function testFraudUpdateTreatsEmptyReport404AsNoUpdate(): void
+    {
+        // Rest raises a generic-message RuntimeException with the HTTP status as the code. A 404 on the
+        // conversion report means no decisions in the window: no update, not an error.
+        $this->rest->method('get')->willThrowException(
+            new RuntimeException(__('generic'), new Exception('Requested Resource Not Found', 404), 404)
+        );
+
+        $response = $this->gateway->fraudUpdate($this->buildPayment(), 'TXN1');
+
+        $this->assertFalse($response->getData('is_approved'));
+        $this->assertFalse($response->getData('is_denied'));
+    }
+
+    public function testFraudUpdateRethrowsNon404ReportErrors(): void
+    {
+        $this->rest->method('get')->willThrowException(
+            new RuntimeException(__('generic'), new Exception('Unauthorised access', 401), 401)
+        );
+
+        $this->expectException(RuntimeException::class);
+
+        $this->gateway->fraudUpdate($this->buildPayment(), 'TXN1');
+    }
+
+    public function testFraudUpdateApprovesOnMatchingAcceptDecision(): void
+    {
+        $this->rest->method('get')->willReturn((string)json_encode([
+            'conversionDetails' => [
+                [
+                    'requestId' => 'OTHER',
+                    'originalDecision' => 'REVIEW',
+                    'newDecision' => 'REJECT',
+                ],
+                [
+                    'requestId' => 'TXN1',
+                    'originalDecision' => 'REVIEW',
+                    'newDecision' => 'ACCEPT',
+                ],
+            ],
+        ]));
+
+        $response = $this->gateway->fraudUpdate($this->buildPayment(), 'TXN1');
+
+        $this->assertTrue($response->getData('is_approved'));
+        $this->assertFalse($response->getData('is_denied'));
     }
 }

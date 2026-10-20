@@ -473,7 +473,8 @@ class Gateway extends AbstractGateway
             }
         } catch (Throwable $exception) {
             // A 404 'resource not found' response means there are no updates in the requested timespan. Ignore.
-            if ($exception->getMessage() !== 'Requested Resource Not Found') {
+            // Rest carries the HTTP status as the code; the message is a generic customer-facing phrase.
+            if ($exception->getCode() !== 404) {
                 throw $exception;
             }
         }
