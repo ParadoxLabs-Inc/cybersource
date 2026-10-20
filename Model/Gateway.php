@@ -541,7 +541,6 @@ class Gateway extends AbstractGateway
         }
 
         try {
-            // This endpoint produces plain application/json only; the hal+json default is answered with a 406.
             $reply = $this->restClient->post(
                 sprintf('/risk/v1/decisions/%s/actions', rawurlencode($transactionId)),
                 $params,
