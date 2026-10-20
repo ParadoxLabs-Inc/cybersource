@@ -1,5 +1,15 @@
 # ParadoxLabs_CyberSource Changelog
 
+## 4.1.2 - Oct 20, 2026
+
+- Added Accept Payment and Deny Payment for orders held for Decision Manager review. The decision is sent to
+  CyberSource: accepting a held sale captures it, and denying reverses the authorization.
+- Fixed Decision Manager not receiving the device fingerprint (fingerprint session ID was sent with the
+  merchant ID prefix, which CyberSource adds itself).
+- Fixed Get Payment Update failing with "The transaction was declined" when there were no review decisions in
+  the past 24 hours.
+- Fixed the Decision Manager update cron leaving store emulation active after a failed request.
+
 ## 4.1.1 - Sep 24, 2026
 
 - Fixed configurable and bundle product authorizations failing with `INVALID_DATA` on line item unit price
