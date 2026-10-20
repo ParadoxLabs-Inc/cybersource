@@ -367,7 +367,8 @@ class GatewayTest extends TestCase
                             'CAPTURE',
                         ],
                     ],
-                ]
+                ],
+                'application/json'
             )
             ->willReturn([
                 'status' => 'ACCEPTED',
