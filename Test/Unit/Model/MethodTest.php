@@ -9,8 +9,11 @@ use Magento\Payment\Gateway\Command\CommandException;
 use Magento\Payment\Gateway\ConfigInterface;
 use Magento\Framework\Registry;
 use Magento\Sales\Model\Order;
+use Magento\Sales\Model\Order\Invoice;
 use Magento\Sales\Model\Order\Payment;
+use Magento\Sales\Model\Order\Payment\Transaction;
 use Magento\Sales\Model\Order\Payment\Transaction\Repository;
+use ParadoxLabs\CyberSource\Model\Gateway;
 use ParadoxLabs\CyberSource\Model\Method;
 use ParadoxLabs\CyberSource\Model\Service\UnifiedCheckout\CardBuilder;
 use ParadoxLabs\CyberSource\Model\Service\UnifiedCheckout\Response as UnifiedCheckoutResponse;
@@ -727,5 +730,116 @@ class MethodTest extends TestCase
     {
         $property = new \ReflectionProperty(AbstractMethod::class, 'card');
         $property->setValue($this->method, $card);
+    }
+
+    /**
+     * Capture on approval exactly when Magento will mark an invoice paid: the invoice matching the
+     * transaction id decides; otherwise any open invoice does (Payment::_getInvoiceForTransactionId()).
+     *
+     * @return array<string, array{0: array<int, array{0: string, 1: int}>, 1: bool}>
+     */
+    public static function reviewInvoiceProvider(): array
+    {
+        return [
+            'no invoice (authorize only)' => [[], false],
+            'matching open invoice (sale)' => [[['TXN1', Invoice::STATE_OPEN]], true],
+            'matching paid invoice wins over open' => [
+                [
+                    ['OTHER', Invoice::STATE_OPEN],
+                    ['TXN1', Invoice::STATE_PAID],
+                ],
+                false,
+            ],
+            'unmatched open invoice' => [[['', Invoice::STATE_OPEN]], true],
+        ];
+    }
+
+    /**
+     * @dataProvider reviewInvoiceProvider
+     * @param array<int, array{0: string, 1: int}> $invoices
+     * @param bool $expectCapture
+     * @return void
+     */
+    #[DataProvider('reviewInvoiceProvider')]
+    public function testAcceptPaymentCapturesOnlyForOpenReviewInvoice(array $invoices, bool $expectCapture): void
+    {
+        $gateway = $this->createMock(Gateway::class);
+        $gateway->method('isInitialized')->willReturn(true);
+        $gateway->expects($this->once())
+            ->method('acceptPayment')
+            ->with($this->isInstanceOf(Payment::class), $expectCapture)
+            ->willReturn(new Response(['is_approved' => true]));
+
+        $transaction = $this->createMock(Transaction::class);
+        $transaction->expects($this->once())
+            ->method('setAdditionalInformation')
+            ->with('is_transaction_fraud', false);
+
+        $repository = $this->createMock(Repository::class);
+        $repository->expects($this->once())->method('save')->with($transaction);
+
+        $payment = $this->buildReviewPayment($invoices);
+        $payment->method('getAuthorizationTransaction')->willReturn($transaction);
+
+        $this->assertTrue($this->buildReviewMethod($gateway, $repository)->acceptPayment($payment));
+    }
+
+    public function testDenyPaymentReturnsTrueWhenGatewayDenies(): void
+    {
+        $gateway = $this->createMock(Gateway::class);
+        $gateway->method('isInitialized')->willReturn(true);
+        $gateway->expects($this->once())
+            ->method('denyPayment')
+            ->willReturn(new Response(['is_denied' => true]));
+
+        $method = $this->buildReviewMethod($gateway, $this->createMock(Repository::class));
+
+        $this->assertTrue($method->denyPayment($this->buildReviewPayment([])));
+    }
+
+    /**
+     * @param array<int, array{0: string, 1: int}> $invoices
+     * @return Payment&MockObject
+     */
+    private function buildReviewPayment(array $invoices): Payment
+    {
+        $invoiceMocks = [];
+        foreach ($invoices as [$transactionId, $state]) {
+            $invoice = $this->createMock(Invoice::class);
+            $invoice->method('getTransactionId')->willReturn($transactionId);
+            $invoice->method('getState')->willReturn($state);
+            $invoiceMocks[] = $invoice;
+        }
+
+        $order = $this->createMock(Order::class);
+        $order->method('getInvoiceCollection')->willReturn($invoiceMocks);
+
+        $payment = $this->createMock(Payment::class);
+        $payment->method('getOrder')->willReturn($order);
+        $payment->method('getLastTransId')->willReturn('TXN1');
+
+        return $payment;
+    }
+
+    /**
+     * @param Gateway $gateway
+     * @param Repository $repository
+     * @return Method
+     */
+    private function buildReviewMethod(Gateway $gateway, Repository $repository): Method
+    {
+        return new Method(
+            $repository,
+            $this->createMock(Data::class),
+            $gateway,
+            $this->createMock(CardInterfaceFactory::class),
+            $this->cardRepositoryMock,
+            $this->createMock(Address::class),
+            $this->createMock(ConfigInterface::class),
+            $this->registryMock,
+            $this->cardBuilderMock,
+            $this->ucResponseMock,
+            'paradoxlabs_cybersource'
+        );
     }
 }

@@ -1022,16 +1022,14 @@ class Response
     /**
      * Resolve the Decision Manager device-fingerprint session id for this order, or null when disabled.
      *
-     * Legacy SOAP parity, translated to REST: the SOAP Gateway sent the RAW quote id (apiScope=true) as
-     * deviceFingerprintID because the SOAP service prepended the merchant id server-side to match the
-     * merchant-prefixed session id the online-metrix tag collected client-side. The REST API does NOT
-     * prepend — deviceInformation.fingerprintSessionId must be the SAME session id the profiling tag used
-     * (per CyberSource DM guidance, "use the same session ID for both the device fingerprint provider and
-     * the payment provider request"). The frontend tag is loaded from Config::getFingerprintUrl(quoteId),
-     * whose session_id is merchant_id + quoteId, so we request the same default-scope (merchant-prefixed)
-     * value here — never the bare quote id, which matches no profiled session. Config returns null when
-     * fingerprinting is disabled/unconfigured, so callers emit deviceInformation only when a non-empty
-     * value comes back and a quote session id is reachable.
+     * The frontend online-metrix tag profiles under merchant_id + quoteId (Config::getFingerprintUrl()).
+     * The REST API reconstructs that key itself: deviceInformation.fingerprintSessionId is looked up as
+     * merchant id + fingerprintSessionId unless useRawFingerprintSessionId=true (CyberSource REST spec,
+     * Ptsv2paymentsDeviceInformation). So the request carries the RAW quote id (apiScope=true), exactly as
+     * the legacy SOAP deviceFingerprintID did. Sending the merchant-prefixed value double-prefixes the
+     * lookup key and matches no profiled session. Config returns null when fingerprinting is
+     * disabled/unconfigured, so callers emit deviceInformation only when a non-empty value comes back and
+     * a quote session id is reachable.
      *
      * @param OrderInterface $order
      * @return string|null
@@ -1043,7 +1041,7 @@ class Response
             return null;
         }
 
-        $sessionId = $this->config->getFingerprintSessionId((string)$quoteId);
+        $sessionId = $this->config->getFingerprintSessionId((string)$quoteId, null, true);
 
         return ($sessionId !== null && $sessionId !== '') ? $sessionId : null;
     }

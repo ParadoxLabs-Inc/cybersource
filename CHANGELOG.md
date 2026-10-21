@@ -1,5 +1,12 @@
 # ParadoxLabs_CyberSource Changelog
 
+## 4.1.2 - Oct 20, 2026
+
+- Added ability to Accept/Deny payment for Suspected Fraud orders.
+- Fixed Decision Manager not receiving the device fingerprint (duplicate merchant ID prefix).
+- Fixed Get Payment Update failing with "The transaction was declined" when there were no recent decisions.
+- Fixed the Decision Manager update cron leaving store emulation active after a failed request.
+
 ## 4.1.1 - Sep 24, 2026
 
 - Fixed configurable and bundle product authorizations failing with `INVALID_DATA` on line item unit price

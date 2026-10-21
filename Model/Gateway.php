@@ -21,6 +21,7 @@
 
 namespace ParadoxLabs\CyberSource\Model;
 
+use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\RuntimeException;
 use Magento\Framework\HTTP\ClientInterfaceFactory;
 use Magento\Payment\Gateway\Command\CommandException;
@@ -473,10 +474,124 @@ class Gateway extends AbstractGateway
             }
         } catch (Throwable $exception) {
             // A 404 'resource not found' response means there are no updates in the requested timespan. Ignore.
-            if ($exception->getMessage() !== 'Requested Resource Not Found') {
+            // Rest carries the HTTP status as the code; the message is a generic customer-facing phrase.
+            if ($exception->getCode() !== 404) {
                 throw $exception;
             }
         }
+
+        return $response;
+    }
+
+    /**
+     * Accept a Decision Manager review case, capturing the held funds if requested.
+     *
+     * @param InfoInterface $payment
+     * @param bool $capture
+     * @return Response
+     * @throws LocalizedException
+     */
+    public function acceptPayment(InfoInterface $payment, bool $capture = false)
+    {
+        return $this->actionReviewCase($payment, 'ACCEPT', $capture ? ['CAPTURE'] : []);
+    }
+
+    /**
+     * Reject a Decision Manager review case and reverse the authorization.
+     *
+     * @param InfoInterface $payment
+     * @return Response
+     * @throws LocalizedException
+     */
+    public function denyPayment(InfoInterface $payment)
+    {
+        return $this->actionReviewCase($payment, 'REJECT', ['REVERSE']);
+    }
+
+    /**
+     * Apply a decision (and follow-on actions) to the payment's Decision Manager case.
+     *
+     * POST /risk/v1/decisions/{id}/actions. A CAPTURE or REVERSE follow-on reports back under
+     * _embedded.capture / _embedded.reversal, with a link to the new transaction.
+     *
+     * @param InfoInterface $payment
+     * @param string $decision ACCEPT or REJECT
+     * @param string[] $actionList
+     * @return Response
+     * @throws LocalizedException
+     */
+    protected function actionReviewCase(InfoInterface $payment, string $decision, array $actionList): Response
+    {
+        /** @var \Magento\Sales\Model\Order\Payment $payment */
+        $transactionId = (string)$payment->getLastTransId();
+
+        $this->restClient->setStoreId((int)$payment->getOrder()->getStoreId());
+
+        $params = [
+            'decisionInformation' => [
+                'decision' => $decision,
+                'comments' => $decision === 'ACCEPT' ? 'Accepted in Magento admin.' : 'Rejected in Magento admin.',
+            ],
+        ];
+
+        if ($actionList !== []) {
+            $params['processingInformation'] = [
+                'actionList' => $actionList,
+            ];
+        }
+
+        try {
+            $reply = $this->restClient->post(
+                sprintf('/risk/v1/decisions/%s/actions', rawurlencode($transactionId)),
+                $params,
+                'application/json'
+            );
+        } catch (RuntimeException $exception) {
+            // Admin-only path: surface the gateway's reason rather than Rest's generic shopper-facing phrase.
+            $cause = $exception->getPrevious() ?? $exception;
+
+            throw new LocalizedException(
+                __('CyberSource could not apply the %1 decision: %2', $decision, $cause->getMessage()),
+                $exception
+            );
+        }
+
+        $this->helper->log($this->code, 'Decision Manager case action: ' . json_encode($reply), true);
+
+        if (($reply['status'] ?? null) !== 'ACCEPTED') {
+            throw new LocalizedException(
+                __('CyberSource did not accept the %1 decision (status: %2).', $decision, $reply['status'] ?? '')
+            );
+        }
+
+        $followOn = [];
+        foreach ($actionList as $action) {
+            $key = $action === 'CAPTURE' ? 'capture' : 'reversal';
+
+            // The decision is already applied at this point; a missing follow-on means the funds did not move.
+            if (empty($reply['_embedded'][$key])) {
+                throw new LocalizedException(
+                    __(
+                        'CyberSource applied the %1 decision but did not confirm the %2. Check the transaction'
+                        . ' in the Business Center before updating this order.',
+                        $decision,
+                        $key
+                    )
+                );
+            }
+
+            $followOn[$key . '_status'] = $reply['_embedded'][$key]['status'] ?? null;
+            $followOn[$key . '_href']   = $reply['_embedded'][$key]['_links']['self']['href'] ?? null;
+        }
+
+        /** @var Response $response */
+        $response = $this->responseFactory->create();
+        $response->setData(
+            $followOn + [
+                'is_approved' => $decision === 'ACCEPT',
+                'is_denied' => $decision === 'REJECT',
+            ]
+        );
 
         return $response;
     }

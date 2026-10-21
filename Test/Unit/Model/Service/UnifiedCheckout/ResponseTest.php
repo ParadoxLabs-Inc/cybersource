@@ -945,13 +945,13 @@ class ResponseTest extends TestCase
     public function testNewCardEmitsDeviceFingerprintWhenConfigProvidesSessionId(): void
     {
         // Fingerprinting enabled + a reachable quote session -> deviceInformation.fingerprintSessionId is
-        // sent, requested at DEFAULT scope (apiScope=false — the merchant-prefixed session id the frontend
-        // tag profiled under; the bare quote id matches no profiled session on REST).
+        // sent, requested at API scope (apiScope=true — the raw quote id). CyberSource prepends the merchant
+        // id itself to rebuild the key the frontend tag profiled under; a prefixed value double-prefixes.
         $this->configMock->method('getFingerprintSessionId')
             ->willReturnCallback(
                 function (string $sessionId, ?int $storeId = null, bool $apiScope = false): string {
                     $this->assertSame('42', $sessionId);
-                    $this->assertFalse($apiScope, 'REST must use the tag-scope (merchant-prefixed) session id.');
+                    $this->assertTrue($apiScope, 'REST must send the raw session id; CyberSource prepends the merchant id.');
 
                     return 'FP-SESSION-9';
                 }
@@ -990,14 +990,13 @@ class ResponseTest extends TestCase
     public function testStoredCardCitEmitsDeviceFingerprint(): void
     {
         // A CIT stored-card charge is cardholder-present, so the device signal is forwarded. The session
-        // id must be requested at DEFAULT scope (apiScope=false, the merchant-prefixed value the frontend
-        // online-metrix tag profiled under) — REST does not prepend the merchant id server-side the way
-        // SOAP did, so the bare quote id (apiScope=true) matches no profiled session.
+        // id must be requested at API scope (apiScope=true, the raw quote id): CyberSource looks it up as
+        // merchant id + fingerprintSessionId, matching the merchant-prefixed id the frontend tag profiled.
         $this->configMock->method('getFingerprintSessionId')
             ->willReturnCallback(
                 function (string $sessionId, ?int $storeId = null, bool $apiScope = false): string {
                     $this->assertSame('42', $sessionId);
-                    $this->assertFalse($apiScope, 'REST must use the tag-scope (merchant-prefixed) session id.');
+                    $this->assertTrue($apiScope, 'REST must send the raw session id; CyberSource prepends the merchant id.');
 
                     return 'FP-CIT';
                 }

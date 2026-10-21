@@ -23,6 +23,8 @@ namespace ParadoxLabs\CyberSource\Model;
 
 use Magento\Framework\Registry;
 use Magento\Payment\Gateway\ConfigInterface;
+use Magento\Sales\Api\Data\TransactionInterface;
+use Magento\Sales\Model\Order\Invoice;
 use Magento\Sales\Model\Order\Payment;
 use Magento\Payment\Model\InfoInterface;
 use Magento\Sales\Model\Order\Payment\Transaction\Repository;
@@ -484,5 +486,91 @@ class Method extends AbstractMethod
         }
 
         return $payment;
+    }
+
+    /**
+     * Accept a payment held for Decision Manager review.
+     *
+     * Captures the held funds when Magento will mark an open invoice paid on approval (sale orders).
+     *
+     * @param InfoInterface $payment
+     * @return bool
+     * @throws LocalizedException
+     */
+    #[Override]
+    public function acceptPayment(InfoInterface $payment)
+    {
+        /** @var Payment $payment */
+        parent::acceptPayment($payment);
+
+        $response = $this->gateway()->acceptPayment($payment, $this->hasOpenReviewInvoice($payment));
+
+        $this->log(json_encode($response->getData()));
+
+        if ($response->getData('is_approved') !== true) {
+            return false;
+        }
+
+        $transaction = $payment->getAuthorizationTransaction();
+        if ($transaction instanceof TransactionInterface) {
+            $transaction->setAdditionalInformation('is_transaction_fraud', false);
+
+            // Not an order related-object, so saving the order does not cascade to it.
+            $this->transactionRepository->save($transaction);
+        }
+
+        $payment->setIsTransactionApproved(true);
+
+        return true;
+    }
+
+    /**
+     * Deny a payment held for Decision Manager review, reversing the authorization.
+     *
+     * @param InfoInterface $payment
+     * @return bool
+     * @throws LocalizedException
+     */
+    #[Override]
+    public function denyPayment(InfoInterface $payment)
+    {
+        /** @var Payment $payment */
+        parent::denyPayment($payment);
+
+        $response = $this->gateway()->denyPayment($payment);
+
+        $this->log(json_encode($response->getData()));
+
+        if ($response->getData('is_denied') !== true) {
+            return false;
+        }
+
+        $payment->setIsTransactionDenied(true);
+
+        return true;
+    }
+
+    /**
+     * Whether approving this payment makes Magento pay an open invoice (resolved as Payment::accept() does).
+     *
+     * @param Payment $payment
+     * @return bool
+     */
+    protected function hasOpenReviewInvoice(Payment $payment): bool
+    {
+        $transactionId = (string)$payment->getLastTransId();
+        $hasOpen       = false;
+
+        foreach ($payment->getOrder()->getInvoiceCollection() as $invoice) {
+            if ((string)$invoice->getTransactionId() === $transactionId) {
+                return (int)$invoice->getState() === Invoice::STATE_OPEN;
+            }
+
+            if ((int)$invoice->getState() === Invoice::STATE_OPEN) {
+                $hasOpen = true;
+            }
+        }
+
+        return $hasOpen;
     }
 }

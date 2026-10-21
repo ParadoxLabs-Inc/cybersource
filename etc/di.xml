@@ -150,6 +150,8 @@
                 <item name="refund" xsi:type="string">ParadoxLabs\CyberSource\Gateway\VirtualRefundCommand</item>
                 <item name="cancel" xsi:type="string">ParadoxLabs\CyberSource\Gateway\VirtualCancelCommand</item>
                 <item name="void" xsi:type="string">ParadoxLabs\CyberSource\Gateway\VirtualVoidCommand</item>
+                <item name="accept_payment" xsi:type="string">ParadoxLabs\CyberSource\Gateway\VirtualReviewAcceptCommand</item>
+                <item name="deny_payment" xsi:type="string">ParadoxLabs\CyberSource\Gateway\VirtualReviewDenyCommand</item>
                 <item name="fetch_transaction_information" xsi:type="string">ParadoxLabs\CyberSource\Gateway\VirtualFetchTransactionInformationCommand</item>
             </argument>
         </arguments>
@@ -192,6 +194,18 @@
     </virtualType>
 
     <virtualType name="ParadoxLabs\CyberSource\Gateway\VirtualFetchTransactionInformationCommand" type="ParadoxLabs\TokenBase\Gateway\Command\FetchTransactionInformationCommand" shared="false">
+        <arguments>
+            <argument name="method" xsi:type="object">ParadoxLabs\CyberSource\Model\Method</argument>
+        </arguments>
+    </virtualType>
+
+    <virtualType name="ParadoxLabs\CyberSource\Gateway\VirtualReviewAcceptCommand" type="ParadoxLabs\TokenBase\Gateway\Command\ReviewAcceptCommand" shared="false">
+        <arguments>
+            <argument name="method" xsi:type="object">ParadoxLabs\CyberSource\Model\Method</argument>
+        </arguments>
+    </virtualType>
+
+    <virtualType name="ParadoxLabs\CyberSource\Gateway\VirtualReviewDenyCommand" type="ParadoxLabs\TokenBase\Gateway\Command\ReviewDenyCommand" shared="false">
         <arguments>
             <argument name="method" xsi:type="object">ParadoxLabs\CyberSource\Model\Method</argument>
         </arguments>
